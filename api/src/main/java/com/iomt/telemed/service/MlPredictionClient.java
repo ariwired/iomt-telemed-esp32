@@ -21,6 +21,13 @@ public class MlPredictionClient {
     }
 
     public Optional<MlPredictionResponseDTO> predict(VitalSign vitals) {
+        // O modelo foi treinado com os três sinais. Se algum faltar, quem avalia são
+        // as regras locais, que já lidam com valores ausentes.
+        if (vitals.getSpo2() == null || vitals.getFrequenciaCardiaca() == null || vitals.getTemperatura() == null) {
+            logger.info("Sinal vital ausente na janela; risco avaliado pelas regras locais.");
+            return Optional.empty();
+        }
+
         try {
             Map<String, Object> body = Map.of(
                     "spo2", vitals.getSpo2(),

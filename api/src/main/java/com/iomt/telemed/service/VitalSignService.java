@@ -98,14 +98,17 @@ public class VitalSignService {
             OptionalDouble temp = leiturasDoPaciente.stream().map(VitalSign::getTemperatura)
                     .filter(Objects::nonNull).mapToDouble(Double::doubleValue).average();
 
-            if (spo2.isEmpty() || fc.isEmpty() || temp.isEmpty()) {
-                logger.info("   -> Paciente [{}] sem leituras válidas suficientes na janela; análise ignorada.", pacienteId);
+            // Sem SpO2 e sem FC o oxímetro não mediu nada (ex.: sem dedo no sensor) e não
+            // há base para avaliar. Se faltar só um dos sinais, a avaliação segue com o que
+            // foi medido: um sensor com problema não pode esconder uma SpO2 baixa.
+            if (spo2.isEmpty() && fc.isEmpty()) {
+                logger.info("   -> Paciente [{}] sem leituras de SpO2 e FC na janela; análise ignorada.", pacienteId);
                 continue;
             }
 
-            int mediaSpo2 = (int) Math.round(spo2.getAsDouble());
-            int mediaFc = (int) Math.round(fc.getAsDouble());
-            double mediaTemp = temp.getAsDouble();
+            Integer mediaSpo2 = spo2.isPresent() ? (int) Math.round(spo2.getAsDouble()) : null;
+            Integer mediaFc = fc.isPresent() ? (int) Math.round(fc.getAsDouble()) : null;
+            Double mediaTemp = temp.isPresent() ? temp.getAsDouble() : null;
 
             logger.info("   -> Paciente [{}] -> Média SpO2: {}% | FC: {} | Temp: {}C", pacienteId, mediaSpo2, mediaFc, String.format("%.1f", mediaTemp));
 
