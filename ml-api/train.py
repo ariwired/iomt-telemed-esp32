@@ -60,10 +60,14 @@ def carregar_dados(caminho_csv: str):
     if faltando:
         raise ValueError(f"Coluna(s) obrigatoria(s) faltando no dataset: {faltando}")
 
-    if "icustay_id" not in df.columns:
-        grupos = pd.Series(range(len(df)))
-    else:
+    # Agrupa por paciente: um paciente pode ter varias internacoes (icustay_id) e todas precisam ficar do
+    # mesmo lado do split. Datasets antigos, sem subject_id, caem para icustay_id.
+    if "subject_id" in df.columns:
+        grupos = df["subject_id"]
+    elif "icustay_id" in df.columns:
         grupos = df["icustay_id"]
+    else:
+        grupos = pd.Series(range(len(df)))
 
     X = df[FEATURES]
     y = df["risco"]

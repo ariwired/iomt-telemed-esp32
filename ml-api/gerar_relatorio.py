@@ -1,20 +1,20 @@
 """
 Avaliacao mais rigorosa dos 3 modelos x 3 estrategias de balanceamento, esse script realiza:
-1. Tabela comparativa com media +/- desvio padrao via validacao cruzada aninhada repetida, agrupada por paciente (icustay_id).
+1. Tabela comparativa com media +/- desvio padrao via validacao cruzada aninhada repetida, agrupada por paciente (subject_id). Alem de acuracia, precisao, recall e F1, reporta AUROC e AUPRC one-vs-rest (macro), que nao dependem de um limiar de decisao.
 2. Tabela em formato Markdown.
 3. Matriz de confusao do modelo vencedor.
 4. Curva ROC multiclasse (one-vs-rest) do modelo vencedor.
 5. Grafico de importancia de features do modelo vencedor.
 
 Este script usa validacao cruzada aninhada repetida (outer loop avalia, inner loop ajusta hiperparametros) sobre todo o dataset, o que:
-- Usa todos os 904 exemplos para avaliar (nao so 181 do holdout).
+- Usa todos os exemplos para avaliar (nao so os 20% de um holdout).
 - Cada amostra aparece no conjunto de teste em algum momento, varias vezes, entao o resultado final é uma MEDIA de varias divisoes diferentes, nao depende de uma unica divisao "sortuda" ou "azarada".
 - Reporta desvio padrao, podendo usar "F1 macro = 0.93 +/- 0.04" em vez de um numero unico sem contexto de incerteza.
 
 NOTA: O rotulo "risco" é uma funcao DETERMINISTICA das 3 features usadas como entrada do modelo. Não é evidencia de que o modelo capture risco clinico real, e sim de que ele reconstroi bem o NEWS2 simplificado a partir de sinais possivelmente ruidosos.
 
 Uso:
-    python gerar_relatorio_artigo.py --dataset dataset_treino.csv
+    python gerar_relatorio.py --dataset dataset_treino.csv
 """
 
 import argparse
@@ -28,7 +28,7 @@ import matplotlib.pyplot as plt
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import StratifiedGroupKFold, GridSearchCV, cross_val_predict
-from sklearn.metrics import accuracy_score, precision_score, recall_score, f1_score, confusion_matrix, roc_curve, auc
+from sklearn.metrics import accuracy_score, precision_score, recall_score, f1_score, confusion_matrix, roc_curve, auc, roc_auc_score, average_precision_score
 
 from sklearn.preprocessing import StandardScaler, LabelEncoder, label_binarize
 from xgboost import XGBClassifier
@@ -64,10 +64,14 @@ def carregar_dados(caminho_csv: str):
     if faltando:
         raise ValueError(f"Coluna(s) obrigatoria(s) faltando no dataset: {faltando}")
 
-    if "icustay_id" not in df.columns:
-        grupos = pd.Series(range(len(df)))
-    else:
+    # Agrupa por paciente: um paciente pode ter varias internacoes (icustay_id) e todas precisam ficar do
+    # mesmo lado do split. Datasets antigos, sem subject_id, caem para icustay_id.
+    if "subject_id" in df.columns:
+        grupos = df["subject_id"]
+    elif "icustay_id" in df.columns:
         grupos = df["icustay_id"]
+    else:
+        grupos = pd.Series(range(len(df)))
 
     X = df[FEATURES]
     y = df["risco"]
@@ -125,21 +129,39 @@ def avaliar_combo_grouped_cv(nome_modelo, modelo_base, grid, estrategia, X, y_en
             busca = GridSearchCV(pipeline, grid, scoring="f1_macro", cv=inner_cv, n_jobs=-1)
             busca.fit(X_train, y_train, groups=grupos_train)
             y_pred = busca.predict(X_test)
+            auroc, auprc = auroc_auprc_macro(y_test, busca.predict_proba(X_test), len(np.unique(y_encoded)))
 
             resultados_fold.append({
                 "acuracia": accuracy_score(y_test, y_pred),
                 "precisao_macro": precision_score(y_test, y_pred, average="macro", zero_division=0),
                 "recall_macro": recall_score(y_test, y_pred, average="macro", zero_division=0),
                 "f1_macro": f1_score(y_test, y_pred, average="macro", zero_division=0),
+                "auroc_macro": auroc,
+                "auprc_macro": auprc,
             })
 
     return resultados_fold
 
 
+def auroc_auprc_macro(y_true, y_proba, n_classes):
+    """
+        AUROC e AUPRC one-vs-rest, media simples entre as classes presentes no fold. A AUPRC e mais
+        informativa que a AUROC para classes raras (HIGH, CRITICAL), porque nao e inflada pelos
+        muitos verdadeiros negativos.
+    """
+    aurocs, auprcs = [], []
+    for classe in range(n_classes):
+        positivos = (y_true == classe).astype(int)
+        if 0 < positivos.sum() < len(positivos):
+            aurocs.append(roc_auc_score(positivos, y_proba[:, classe]))
+            auprcs.append(average_precision_score(positivos, y_proba[:, classe]))
+    return float(np.mean(aurocs)), float(np.mean(auprcs))
+
+
 def resumir_resultados(nome_modelo, estrategia, resultados_fold):
     df = pd.DataFrame(resultados_fold)
     resumo = {"modelo": nome_modelo, "balanceamento": estrategia, "n_avaliacoes": len(df)}
-    for col in ["acuracia", "precisao_macro", "recall_macro", "f1_macro"]:
+    for col in ["acuracia", "precisao_macro", "recall_macro", "f1_macro", "auroc_macro", "auprc_macro"]:
         resumo[f"{col}_media"] = df[col].mean()
         resumo[f"{col}_std"] = df[col].std()
     return resumo
@@ -147,18 +169,20 @@ def resumir_resultados(nome_modelo, estrategia, resultados_fold):
 
 def gerar_tabela_markdown(tabela: pd.DataFrame, caminho_saida: str):
     """Gera uma tabela Markdown, no formato 'media +/- std'."""
-    linhas = ["| Modelo | Balanceamento | Acurácia | Precisão (macro) | Recall (macro) | F1 (macro) |",
-              "|---|---|---|---|---|---|"]
+    linhas = ["| Modelo | Balanceamento | Acurácia | Precisão (macro) | Recall (macro) | F1 (macro) | AUROC (macro OvR) | AUPRC (macro OvR) |",
+              "|---|---|---|---|---|---|---|---|"]
     for _, row in tabela.iterrows():
         linhas.append(
             f"| {row['modelo']} | {row['balanceamento']} "
             f"| {row['acuracia_media']:.3f} ± {row['acuracia_std']:.3f} "
             f"| {row['precisao_macro_media']:.3f} ± {row['precisao_macro_std']:.3f} "
             f"| {row['recall_macro_media']:.3f} ± {row['recall_macro_std']:.3f} "
-            f"| {row['f1_macro_media']:.3f} ± {row['f1_macro_std']:.3f} |"
+            f"| {row['f1_macro_media']:.3f} ± {row['f1_macro_std']:.3f} "
+            f"| {row['auroc_macro_media']:.3f} ± {row['auroc_macro_std']:.3f} "
+            f"| {row['auprc_macro_media']:.3f} ± {row['auprc_macro_std']:.3f} |"
         )
     conteudo = "\n".join(linhas)
-    with open(caminho_saida, "w") as f:
+    with open(caminho_saida, "w", encoding="utf-8") as f:
         f.write(conteudo + "\n")
     return conteudo
 
@@ -243,12 +267,27 @@ def main():
     parser.add_argument("--dataset", default="dataset_treino.csv")
     parser.add_argument("--n-repeats", type=int, default=5, help="Repeticoes do outer K-Fold (padrao: 5)")
     parser.add_argument("--out-prefix", default="relatorio")
+    parser.add_argument(
+        "--so-figuras", metavar="MODELO:BALANCEAMENTO",
+        help="Pula a tabela comparativa e so gera as figuras da combinacao indicada, ex.: RandomForest:smote "
+             "(use quando o modelo de producao nao for o vencedor por F1 macro)",
+    )
     args = parser.parse_args()
 
     X, y, grupos = carregar_dados(args.dataset)
 
     label_encoder = LabelEncoder()
     y_encoded = label_encoder.fit_transform(y)
+
+    if args.so_figuras:
+        nome_modelo, estrategia = args.so_figuras.split(":")
+        modelo_base, grid = MODELOS_E_GRIDS[nome_modelo]
+        print(f"Gerando so as figuras de {nome_modelo} + {estrategia}...")
+        melhores_params = gerar_figuras_modelo_vencedor(
+            nome_modelo, modelo_base, grid, estrategia, X, y_encoded, grupos, label_encoder, args.out_prefix
+        )
+        print(f"Hiperparâmetros: {melhores_params}")
+        return
 
     print(f"Dataset: {len(X)} amostras | {grupos.nunique()} pacientes (grupos) unicos. Classes: {dict(y.value_counts())}")
     print(
@@ -270,7 +309,7 @@ def main():
     tabela = pd.DataFrame(resumos).sort_values("f1_macro_media", ascending=False).reset_index(drop=True)
 
     print("\n=== Tabela final (CV aninhada agrupada por paciente, média ± desvio padrão) ===")
-    print(tabela[["modelo", "balanceamento", "n_avaliacoes", "acuracia_media", "f1_macro_media", "f1_macro_std"]].to_string(index=False))
+    print(tabela[["modelo", "balanceamento", "n_avaliacoes", "acuracia_media", "f1_macro_media", "f1_macro_std", "auprc_macro_media"]].to_string(index=False))
 
     tabela.to_csv(f"{args.out_prefix}_tabela_completa.csv", index=False)
     markdown = gerar_tabela_markdown(tabela, f"{args.out_prefix}_tabela.md")
