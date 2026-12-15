@@ -121,7 +121,11 @@ Um ponto de destaque arquitetural é o tratamento de falhas na chamada ao servi�
 ## 6. Camada de Machine Learning
 
 ### 6.1 Modelo e features
-O modelo foi treinado sobre sinais vitais reais extraídos do MIMIC-III [Link Kaggle](https://www.kaggle.com/datasets/asjad99/mimiciii) (subconjunto demo, público no Kaggle), cujos rótulos de risco foram gerados por uma versão simplificada do NEWS2 aplicada às mesmas três variáveis de entrada (SpO2, frequência cardíaca, temperatura). Dessa forma, o objetivo do Random Forest se trata de reconstruir a regra do NEWS2 simplificado a partir de sinais capturados por sensores de baixo custo, validando a integração de uma camada de aprendizado de máquina dentro da arquitetura IoMT proposta.
+O modelo foi treinado sobre sinais vitais reais extraídos do MIMIC-III Clinical Database Demo v1.4 ([PhysioNet](https://physionet.org/content/mimiciii-demo/1.4/), acesso aberto, com os mesmos arquivos no [Kaggle](https://www.kaggle.com/datasets/asjad99/mimiciii)), cujos rótulos de risco foram gerados por uma versão simplificada do NEWS2 aplicada às mesmas três variáveis de entrada (SpO2, frequência cardíaca, temperatura). Dessa forma, o objetivo do Random Forest se trata de reconstruir a regra do NEWS2 simplificado a partir de sinais capturados por sensores de baixo custo, validando a integração de uma camada de aprendizado de máquina dentro da arquitetura IoMT proposta.
+
+A extração (`ml-api/prepare_data.py`) agrupa as leituras de cada internação em janelas de 30 minutos. A primeira versão usava só os itens de temperatura registrados em Celsius, mas os dois sistemas de prontuário do MIMIC-III registram a temperatura quase sempre em Fahrenheit, e por isso sobravam 12 pacientes e 904 janelas. A versão atual converte Fahrenheit para Celsius. Como a temperatura é medida a cada uma a quatro horas, e SpO2 e FC com mais frequência, cada janela usa a última temperatura medida até 4 h antes (mediana de 60 min). O dataset passou a ter 13.141 janelas de 98 pacientes (132 internações): 9.282 LOW, 3.264 MEDIUM, 505 HIGH e 90 CRITICAL. CRITICAL deixou de ser fundido com HIGH, e a validação cruzada passou a agrupar por paciente (subject_id), e não por internação, porque o mesmo paciente pode ter várias internações. Os resultados da primeira versão, citados no artigo do ERBASE, estão em `ml-api/_LEGADO/artigo_erbase_904_amostras/`.
+
+Na validação cruzada aninhada agrupada por paciente (5 folds × 5 repetições, `ml-api/relatorio_tabela.md`), XGBoost e Random Forest ficaram próximos: F1 macro de 0,899 ± 0,066 para XGBoost sem balanceamento e 0,875 ± 0,042 para Random Forest com SMOTE, com AUPRC macro de 0,939 e 0,941. Numa comparação pareada nos mesmos folds, o XGBoost teve F1 maior em 17 de 25 folds, mas o Random Forest com SMOTE reconheceu mais janelas CRITICAL (recall de 0,69 contra 0,62). O modelo de produção continua sendo Random Forest com SMOTE: perder um caso crítico custa mais que um alarme a mais, e é o modelo que a seção 6.2 justifica.
 
 Esse desenho reflete diretamente a literatura de escores de alerta precoce (Early Warning Scores, EWS) usados em ambientes hospitalares, nos quais múltiplos sinais vitais são combinados em uma pontuação de risco — mas, diferentemente dos EWS tradicionais (somas lineares fixas, como o NEWS — National Early Warning Score), o uso de um classificador treinado permite capturar interações não-lineares entre as variáveis.
 
@@ -133,8 +137,24 @@ Esses estudos sustentam teoricamente a escolha de Random Forest como abordagem p
 
 ### 6.3 Limitações do modelo atual
 
-- O modelo é treinado sobre sinais vitais reais do MIMIC-III (12 pacientes / 904 amostras), mas o rótulo de risco é gerado por regra determinística (a NEWS2 simplificado) a partir das mesmas variáveis de entrada, não há desfecho clínico anotado por profissionais de saúde. Válido como prova de conceito da arquitetura, mas sem validade clínica para uso em pacientes reais.
-- O modelo não considera o histórico temporal do paciente (tendência de piora/melhora), avaliando apenas o estado pontual mais recente — uma limitação que a literatura de EWS contemporânea já identificou como relevante, já que modelos que incorporam séries temporais tendem a superar modelos que avaliam apenas snapshots.
+- O modelo é treinado sobre sinais vitais reais do MIMIC-III (98 pacientes / 13.141 janelas), mas o rótulo de risco é gerado por regra determinística (a NEWS2 simplificado) a partir das mesmas variáveis de entrada, não há desfecho clínico anotado por profissionais de saúde. Válido como prova de conceito da arquitetura, mas sem validade clínica para uso em pacientes reais.
+- Como o rótulo é uma regra, a regra aplicada direto nunca erra, e o modelo erra justamente nos casos raros: na validação cruzada, 28 das 90 janelas CRITICAL foram classificadas abaixo do nível real, 5 delas como MEDIUM (`ml-api/relatorio_matriz_confusao.png`). Por isso o backend mantém as regras locais como fallback.
+- No treino, a temperatura de uma janela pode ter sido medida até 4 h antes. No dispositivo ela é contínua, então o modelo vê em produção uma temperatura mais recente que a do treino.
+- O modelo não considera o histórico temporal do paciente (tendência de piora/melhora), avaliando apenas o estado pontual mais recente — uma limitação que a literatura de EWS contemporânea já identificou como relevante, já que modelos que incorporam séries temporais tendem a superar modelos que avaliam apenas snapshots. A seção 6.4 testa essa hipótese nos dados do projeto.
+
+### 6.4 Alerta precoce: a tendência ajuda a prever piora?
+
+O rótulo do modelo de produção depende só do instante atual, então a tendência não teria como ajudar a reconstruí-lo. Para testar a hipótese do histórico temporal, `ml-api/avaliar_alerta_precoce.py` muda a pergunta: a partir de uma janela em que o paciente ainda não está em risco alto (NEWS2 simplificado abaixo de 4), prever se ele chega a risco alto (4 ou mais) nas próximas 2 horas. São 12.210 janelas de 97 pacientes, e o evento acontece em 4,4% delas, em 57 pacientes. Três preditores foram comparados em validação cruzada agrupada por paciente (5 folds × 5 repetições): a pontuação NEWS2 do instante usada direto, um Random Forest com SpO2, FC e temperatura do instante, e o mesmo Random Forest com a variação de cada sinal em relação a 1 h antes.
+
+| Preditor | AUROC | AUPRC |
+|---|---|---|
+| NEWS2 do instante | 0,775 ± 0,030 | 0,128 ± 0,026 |
+| Random Forest, instante | 0,754 ± 0,038 | 0,161 ± 0,048 |
+| Random Forest, instante + tendência | 0,776 ± 0,039 | 0,172 ± 0,054 |
+
+A AUPRC de um preditor aleatório seria 0,044, a prevalência do evento.
+
+A tendência melhorou o Random Forest em AUROC em 24 dos 25 folds (+0,022 em média), e a variação da FC foi a quarta variável mais importante, atrás dos três sinais do instante. Mesmo assim, o modelo com tendência só empatou com a pontuação NEWS2 do instante em AUROC (+0,001, melhor em 11 de 25 folds). Em AUPRC ficou um pouco acima (+0,044 ± 0,041), um ganho pequeno perto da variação entre folds. Com horizonte de 4 h o quadro se repete (`ml-api/relatorio_alerta_precoce_4h.md`). Nestes dados, com três sinais, quase toda a informação sobre piora próxima já está na pontuação atual, e a tendência não justificou mudar o modelo de produção. O evento futuro também é definido pela regra, e não por desfecho clínico.
 
 ---
 
@@ -200,7 +220,7 @@ As principais diferenças em relação ao estado da arte mais avançado incluem:
 ## 10. Limitações e trabalhos futuros
 
 - Substituir o rótulo determinístico (NEWS2 simplificado) por desfechos clínicos reais anotados (ex. mortalidade, admissão em UTI, tendências de piora) e expandir a base além do subconjunto demo do MIMIC-III para o dataset completo MIMIC-III/IV.
-- Incorporar histórico temporal do paciente na predição de risco (tendência de piora/melhora), em vez de avaliar apenas o estado pontual mais recente.
+- Incorporar histórico temporal do paciente na predição de risco. No experimento da seção 6.4 a tendência melhorou o modelo pontual, mas não superou a pontuação NEWS2 do instante. Vale repetir com os sinais que completam o NEWS2 (frequência respiratória, pressão arterial, nível de consciência), com o MIMIC-IV completo e com um desfecho clínico como alvo.
 - Adicionar autenticação e criptografia na comunicação MQTT.
 - Implementar notificação ativa para familiares e equipe médica.
 - Validar formalmente a acurácia dos sensores (MAX30102 e DS18B20) contra equipamento médico de referência, seguindo metodologia de concordância (ex. análise de Bland-Altman).

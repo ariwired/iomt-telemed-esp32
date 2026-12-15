@@ -40,12 +40,18 @@ Leituras do paciente da mais recente para a mais antiga, com o nível de risco, 
 
 ## Dataset
 
-Este projeto usa o dataset "MIMIC-III - Deep Reinforcement Learning" do Kaggle:
-https://www.kaggle.com/datasets/asjad99/mimiciii
+O modelo é treinado com o MIMIC-III Clinical Database Demo v1.4, de acesso aberto no PhysioNet (https://physionet.org/content/mimiciii-demo/1.4/). Os mesmos arquivos estão no Kaggle, no dataset "MIMIC-III - Deep Reinforcement Learning" (https://www.kaggle.com/datasets/asjad99/mimiciii).
 
-Para reproduzir:
-1. Baixe o dataset do link acima (requer conta Kaggle).
-2. Coloque o(s) arquivo(s) em `dataset`.
+Para reproduzir, baixe e descompacte o demo e rode, dentro de `ml-api/`:
+
+```bash
+python prepare_data.py --mimic-dir caminho/para/mimic-iii-clinical-database-demo-1.4
+python gerar_relatorio.py --dataset dataset_treino.csv
+python train.py --dataset dataset_treino.csv --modelo RandomForest --balanceamento smote
+python avaliar_alerta_precoce.py --dataset dataset_treino.csv
+```
+
+O `prepare_data.py` gera 13.141 janelas de 30 minutos de 98 pacientes. O `gerar_relatorio.py` compara os modelos em validação cruzada agrupada por paciente (leva cerca de 40 minutos). O `train.py` gera o `model.pkl` usado pelo ml-api. O `avaliar_alerta_precoce.py` testa se a tendência dos sinais ajuda a prever piora nas próximas horas (seção 6.4 de `docs/Doc Sistema.md`).
 
 ---
 

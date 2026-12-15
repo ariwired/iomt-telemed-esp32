@@ -1,0 +1,29 @@
+Carregando dataset: dataset_treino.csv
+Total de amostras: 13141 | Pacientes (grupos) unicos: 98
+Distribuicao de classes:
+risco
+LOW         9282
+MEDIUM      3264
+HIGH         505
+CRITICAL      90
+Name: count, dtype: int64
+Split treino/teste agrupado por paciente: 9719 linhas / 78 pacientes no treino, 3422 linhas / 20 pacientes no teste. Nenhum paciente em comum (verificado).
+
+--- RandomForest | balanceamento=smote ---
+Melhores hiperparametros (GridSearchCV, 3-fold agrupado por paciente): {'clf__max_depth': None, 'clf__n_estimators': 100}
+F1 macro medio na CV agrupada (treino): 0.795
+Desempenho no conjunto de teste (holdout, pacientes nunca vistos no treino):
+              precision    recall  f1-score   support
+
+    CRITICAL       0.73      0.92      0.81        24
+        HIGH       0.79      0.88      0.83       109
+         LOW       0.99      1.00      0.99      2504
+      MEDIUM       0.98      0.93      0.95       785
+
+    accuracy                           0.98      3422
+   macro avg       0.87      0.93      0.90      3422
+weighted avg       0.98      0.98      0.98      3422
+
+
+Salvando modelo final (RandomForest + smote) em: model.pkl
+Treinamento concluido.

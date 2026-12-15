@@ -1,0 +1,47 @@
+Dataset: 13141 amostras | 98 pacientes (grupos) unicos. Classes: {'LOW': 9282, 'MEDIUM': 3264, 'HIGH': 505, 'CRITICAL': 90}
+Avaliando 9 combinacoes via CV aninhada agrupada por paciente, repetida (5-fold outer x 5 repeticoes)...
+
+  -> RandomForest + none ...
+  -> XGBoost + none ...
+  -> LogisticRegression + none ...
+  -> RandomForest + smote ...
+  -> XGBoost + smote ...
+  -> LogisticRegression + smote ...
+  -> RandomForest + adasyn ...
+  -> XGBoost + adasyn ...
+  -> LogisticRegression + adasyn ...
+
+=== Tabela final (CV aninhada agrupada por paciente, média ± desvio padrão) ===
+            modelo balanceamento  n_avaliacoes  acuracia_media  f1_macro_media  f1_macro_std  auprc_macro_media
+           XGBoost          none            25        0.988331        0.899289      0.066440           0.939075
+           XGBoost         smote            25        0.983879        0.881900      0.035828           0.929322
+      RandomForest         smote            25        0.980433        0.874747      0.042338           0.940923
+      RandomForest          none            25        0.980513        0.870261      0.056460           0.947781
+           XGBoost        adasyn            25        0.981144        0.869782      0.045358           0.915649
+      RandomForest        adasyn            25        0.979690        0.865306      0.043152           0.932777
+LogisticRegression          none            25        0.687729        0.462664      0.040679           0.503222
+LogisticRegression         smote            25        0.686509        0.460158      0.041637           0.504441
+LogisticRegression        adasyn            25        0.655366        0.440771      0.047014           0.481122
+
+Tabela Markdown salva em relatorio_tabela.md:
+
+| Modelo | Balanceamento | Acurácia | Precisão (macro) | Recall (macro) | F1 (macro) | AUROC (macro OvR) | AUPRC (macro OvR) |
+|---|---|---|---|---|---|---|---|
+| XGBoost | none | 0.988 ± 0.004 | 0.927 ± 0.065 | 0.887 ± 0.069 | 0.899 ± 0.066 | 0.998 ± 0.002 | 0.939 ± 0.056 |
+| XGBoost | smote | 0.984 ± 0.005 | 0.881 ± 0.041 | 0.902 ± 0.050 | 0.882 ± 0.036 | 0.996 ± 0.003 | 0.929 ± 0.046 |
+| RandomForest | smote | 0.980 ± 0.007 | 0.878 ± 0.042 | 0.888 ± 0.056 | 0.875 ± 0.042 | 0.997 ± 0.003 | 0.941 ± 0.033 |
+| RandomForest | none | 0.981 ± 0.008 | 0.926 ± 0.044 | 0.847 ± 0.067 | 0.870 ± 0.056 | 0.997 ± 0.003 | 0.948 ± 0.030 |
+| XGBoost | adasyn | 0.981 ± 0.006 | 0.862 ± 0.052 | 0.901 ± 0.053 | 0.870 ± 0.045 | 0.994 ± 0.007 | 0.916 ± 0.047 |
+| RandomForest | adasyn | 0.980 ± 0.008 | 0.865 ± 0.042 | 0.885 ± 0.056 | 0.865 ± 0.043 | 0.997 ± 0.003 | 0.933 ± 0.031 |
+| LogisticRegression | none | 0.688 ± 0.057 | 0.435 ± 0.041 | 0.584 ± 0.057 | 0.463 ± 0.041 | 0.830 ± 0.027 | 0.503 ± 0.060 |
+| LogisticRegression | smote | 0.687 ± 0.056 | 0.434 ± 0.044 | 0.582 ± 0.057 | 0.460 ± 0.042 | 0.828 ± 0.026 | 0.504 ± 0.059 |
+| LogisticRegression | adasyn | 0.655 ± 0.063 | 0.412 ± 0.045 | 0.568 ± 0.055 | 0.441 ± 0.047 | 0.813 ± 0.031 | 0.481 ± 0.061 |
+
+Melhor combinação (por F1 macro médio em CV agrupada por paciente): XGBoost + none
+
+Para exportar EXATAMENTE este modelo para producao rode:
+  python train.py --dataset dataset_treino.csv --modelo XGBoost --balanceamento none
+
+Gerando figuras do modelo vencedor...
+Hiperparâmetros do modelo vencedor: {'clf__learning_rate': 0.1, 'clf__max_depth': 6, 'clf__n_estimators': 200}
+Figuras salvas: relatorio_matriz_confusao.png, relatorio_curva_roc.png, relatorio_feature_importance.png (se aplicável)
