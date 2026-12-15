@@ -97,13 +97,19 @@ Os dois algoritmos concordam bem quando o sinal está estável (diferença típi
 
 Em um sistema de telemedicina, um falso alarme de hipóxia ou taquicardia tem custo real (alerta desnecessário, perda de confiança no sistema). Por isso, a escolha entre os dois algoritmos (ou uma combinação dos dois, usando o padrão como fallback quando o RF rejeita) é uma decisão de projeto que vale ser explicitamente justificada e testada com mais dados antes da integração final.
 
+### 6.1 Decisão adotada no firmware de produção
+
+O firmware de produção (`firmware/src/main.cpp`) usa só o algoritmo RF, sem o padrão como fallback. Os dois artefatos do teste (SpO2 de 64% e FC de 166 bpm) aconteceram justamente em janelas que o RF rejeitou. Com o fallback, o padrão assumiria essas janelas e os artefatos chegariam ao backend do mesmo jeito.
+
+A perda de disponibilidade fica com o firmware. A última leitura válida vale por até 8 s, então uma janela rejeitada isolada não derruba o sinal. Se o RF rejeitar por mais tempo, o sinal vai como `null` no payload, e o backend trata como ausência de medição. O firmware de integração (`src_tests/integracao/main.cpp`), que ainda usa o fallback, ficou como registro do teste.
+
 ---
 
 ## 7. Pendências e próximos passos
 
-- [ ] Consolidar as taxas de rejeição e concordância em uma análise estatística mais robusta com o dataset MIMIC-III - Deep Reinforcement Learning.
+- [ ] Consolidar as taxas de rejeição e concordância em uma análise estatística mais robusta. O MIMIC-III não traz o PPG bruto, então isso depende de coleta própria contra um oxímetro de referência, seguindo `experiments/bland_altman/PROTOCOLO.md`. O script `extrair_val.py` do mesmo kit calcula a taxa de leituras válidas a partir do log serial.
 - [ ] Testar sensibilidade dos parâmetros do filtro de qualidade (`min_autocorrelation_ratio`, `min_pearson_correlation`) do algoritmo alternativo.
-- [ ] Definir, para o sistema integrado, qual algoritmo (ou estratégia de combinação dos dois) será usado como fonte de dados para o pipeline de fog computing / ML.
+- [x] Definir, para o sistema integrado, qual algoritmo (ou estratégia de combinação dos dois) será usado como fonte de dados para o pipeline de fog computing / ML. Decisão na seção 6.1: só o RF.
 - [ ] Repetir o mesmo padrão de teste isolado (detecção → estabilidade → comparação) já aplicado ao DS18B20 e ao MAX30102.
 
 ---

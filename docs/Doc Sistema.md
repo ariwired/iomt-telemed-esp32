@@ -77,9 +77,13 @@ No contexto específico deste projeto, o nó de névoa garante que a publicaçã
 
 ### 4.1 Aquisição e filtragem de sinal (Edge)
 
-O firmware utiliza a biblioteca SparkFun MAX3010x para comunicação com o MAX30102, preenchendo buffers de 100 amostras dos canais vermelho (Red) e infravermelho (IR) do sensor. Esses buffers são processados pela função `maxim_heart_rate_and_oxygen_saturation()`, parte do algoritmo de referência da Maxim Integrated, que calcula simultaneamente a saturação de oxigênio (SpO2) e a frequência cardíaca a partir da curva de fotopletismografia (PPG), retornando também flags de validade (`validSPO2`, `validHeartRate`) que indicam se a leitura teve qualidade suficiente para ser confiável.
+O firmware usa a biblioteca SparkFun MAX3010x para ler os canais vermelho (Red) e infravermelho (IR) do MAX30102 a 25 Hz efetivos (100 amostras/s com média de 4). A janela de análise tem 100 amostras (4 s) e desliza de 25 em 25 amostras, então SpO2 e frequência cardíaca são reavaliadas a cada segundo.
 
-A temperatura corporal é lida via protocolo OneWire do sensor DS18B20, com resolução de 12 bits por padrão da biblioteca DallasTemperature.
+Cada janela passa pelo algoritmo RF (`algorithm_by_RF`), que substituiu o algoritmo de referência da Maxim (`maxim_heart_rate_and_oxygen_saturation()`) da primeira versão. O RF descarta a janela quando os canais IR e Red têm correlação de Pearson abaixo de 0,8 ou quando o sinal IR não mostra periodicidade clara entre 40 e 180 bpm, e descarta a SpO2 quando a razão R sai da faixa da curva de calibração (0,02 < R < 1,84). No teste comparativo (`DOC_MAX20102.md`), o algoritmo da Maxim marcou como válidos um SpO2 de 64% e uma FC de 166 bpm que eram artefato, e o RF rejeitou as mesmas janelas. Em troca, o RF aceitou cerca de 78% das janelas. O firmware não recorre ao algoritmo da Maxim quando o RF rejeita uma janela, porque isso devolveria ao pipeline os artefatos que o RF filtrou.
+
+Depois do RF, o firmware exige dedo no sensor (nível DC do IR entre 20.000 e 200.000), suaviza a FC com média móvel exponencial (α = 0,3) e aceita SpO2 entre 50% e 100%. A última leitura válida vale por até 8 s, para que uma janela rejeitada isolada não derrube o sinal. A primeira versão descartava SpO2 abaixo de 85% e FC fora de 45 a 160 bpm. Esses limites escondiam do backend os casos graves e foram retirados. Ficou o limite do próprio RF: FC abaixo de 40 ou acima de 180 bpm não é detectada e sai como ausente.
+
+A temperatura vem do DS18B20 (OneWire, 12 bits), lida sem bloquear o laço: o firmware pede a conversão a cada 2 s e lê o resultado 750 ms depois. O sensor mede a temperatura de contato da axila, abaixo da temperatura central, por isso o firmware soma o offset de calibração de 1,57 °C (`OFFSET_CALIBRACAO_TEMP` no `config.h`, calculado em `experiments/experimento_calibracao_ds18b20.txt`). A temperatura só é publicada depois de estabilizar, com 5 leituras seguidas variando menos de 0,10 °C. Leituras de -127 °C (sensor desconectado) e 85 °C (conversão não concluída) são descartadas. A primeira versão publicava a leitura bruta, sem offset e sem esperar a estabilização, cerca de 1,6 °C abaixo da temperatura real.
 
 O uso de um microcontrolador ESP32 acoplado a sensores biomédicos de baixo custo para monitoramento de frequência cardíaca e oximetria está alinhado com implementações de referência amplamente documentadas pelo próprio fabricante do chip, que descreve a integração entre o ESP32 e o MAX30102 como uma combinação consolidada para projetos de monitoramento fisiológico embarcado (12).
 
@@ -91,9 +95,13 @@ O firmware aciona os três LEDs com base em limiares clínicos simples, fornecen
 - Amarelo (atenção): SpO2 < 95% OU temperatura > 37,5°C
 - Verde (normal): nenhuma das condições acima
 
+Os LEDs usam a temperatura calibrada e estabilizada. Enquanto a temperatura estabiliza, só a SpO2 conta. Sem dedo no sensor os três LEDs ficam apagados.
+
 ### 4.3 Transmissão (Fog)
 
-A cada 5 segundos após preencher o buffer de leitura, o firmware monta um payload JSON contendo `paciente_id`, `spo2`, `fc` (frequência cardíaca) e `temp`, publicando-o via PubSubClient no tópico MQTT `hospital/fog/monitoramento`. A conexão Wi-Fi e o endereço do broker MQTT (IP local) são definidos em `config.h`, exigindo reconfiguração quando o sistema muda de rede física.
+A cada 5 segundos o firmware publica, via PubSubClient no tópico MQTT `hospital/fog/monitoramento`, um payload JSON com `paciente_id`, `spo2`, `fc` (frequência cardíaca) e `temp`. Sinal sem leitura válida vai como `null`, e não como 0. Sem dedo no sensor, por exemplo, o payload fica `{"paciente_id": "P01", "spo2": null, "fc": null, "temp": 36.62}`. O backend grava null como ausência de medição (seção 5.2).
+
+Junto com cada publicação, o firmware imprime no serial uma linha de diagnóstico (`VAL;t_ms;spo2;fc;temp_bruta;temp_calibrada;estavel;correlacao_ppg`), usada no protocolo de validação dos sensores (`experiments/bland_altman/PROTOCOLO.md`). A conexão Wi-Fi, o endereço do broker MQTT (IP local), os pinos e o offset de calibração são definidos em `config.h`, que exige reconfiguração quando o sistema muda de rede física.
 
 ---
 
@@ -115,6 +123,8 @@ A cada 5 segundos após preencher o buffer de leitura, o firmware monta um paylo
 ### 5.2 Fallback de inferência
 
 Um ponto de destaque arquitetural é o tratamento de falhas na chamada ao serviço de Machine Learning. Como o ml-api é um serviço externo (em outro container), sua indisponibilidade momentânea não pode comprometer a continuidade do pipeline de telemetria. O `MlPredictionClient` encapsula a chamada HTTP em um bloco try/catch, retornando `Optional.empty()` em caso de erro de comunicação (timeout, indisponibilidade). O `VitalSignService` trata a resposta em dois níveis: se o Optional está vazio, ou se o nível retornado pelo ml-api não puder ser parseado, o sistema recorre ao `PredictiveRiskService` como fallback. Dessa forma, toda leitura sempre recebe uma classificação de risco, independente do estado do serviço de ML.
+
+O mesmo fallback cobre janelas incompletas. Se faltar algum sinal na janela de análise (temperatura ainda estabilizando, por exemplo), o ml-api não é chamado, porque o modelo exige os três sinais, e o `PredictiveRiskService` avalia com os sinais disponíveis. A análise só é pulada quando faltam SpO2 e frequência cardíaca ao mesmo tempo, caso típico de dedo fora do sensor.
 
 ---
 
@@ -154,6 +164,7 @@ Antes da apresentação, o pipeline completo foi validado de ponta a ponta em am
 - Build e inicialização dos 5 containers (Postgres, Mosquitto, ml-api, API, frontend): todos os serviços subiram e permaneceram saudáveis (status Up).
 - Publicação manual de uma mensagem MQTT de teste (paciente TESTE_01, SpO2 92%, FC 105 bpm, temperatura 37,8°C): o paciente foi criado automaticamente na tabela `patients`, a leitura foi persistida em `vital_signs`, e o job de análise preditiva classificou o risco como HIGH com score de confiança 0,6107 — um valor com múltiplas casas decimais, característico de uma predição real de `predict_proba` do scikit-learn (e não de uma regra fixa, que produziria valores arredondados), confirmando que a chamada ao ml-api funcionou corretamente.
 - Endpoint REST (`GET /api/dashboard/patient/TESTE_01`) retornou o JSON esperado, consumido com sucesso pelo frontend.
+- Concordância preliminar do DS18B20: nos 10 pares da calibração, com o offset recalculado sem o ponto avaliado (leave-one-out), o viés foi de 0,00 °C e os limites de concordância de 95% ficaram em ±0,28 °C (MAE 0,11 °C). São dados de um único voluntário, numa faixa de 1,5 °C, e servem como teste do procedimento (`experiments/bland_altman/`).
 
 ---
 
@@ -203,7 +214,7 @@ As principais diferenças em relação ao estado da arte mais avançado incluem:
 - Incorporar histórico temporal do paciente na predição de risco (tendência de piora/melhora), em vez de avaliar apenas o estado pontual mais recente.
 - Adicionar autenticação e criptografia na comunicação MQTT.
 - Implementar notificação ativa para familiares e equipe médica.
-- Validar formalmente a acurácia dos sensores (MAX30102 e DS18B20) contra equipamento médico de referência, seguindo metodologia de concordância (ex. análise de Bland-Altman).
+- Validar a concordância dos sensores (MAX30102 e DS18B20) com equipamento de referência em vários voluntários. O protocolo, a planilha e o script de análise de Bland-Altman estão em `experiments/bland_altman/`; falta a coleta, que depende de aprovação em comitê de ética. Mesmo com ela, a SpO2 só vai ser avaliada na faixa normal (95% a 100%), porque voluntários saudáveis não dessaturam.
 
 ---
 

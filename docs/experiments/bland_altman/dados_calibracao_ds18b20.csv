@@ -1,0 +1,11 @@
+sujeito,sinal,referencia,dispositivo,momento,observacao
+P01,temp,35.20,33.75,1,axila; leitura bruta estável do DS18B20 (experimento_calibracao_ds18b20.txt)
+P01,temp,35.50,33.88,2,
+P01,temp,35.50,34.19,3,
+P01,temp,36.20,34.50,4,
+P01,temp,36.30,34.75,5,
+P01,temp,36.50,34.81,6,
+P01,temp,36.40,34.94,7,
+P01,temp,36.60,35.00,8,
+P01,temp,36.70,35.06,9,
+P01,temp,36.50,34.81,10,

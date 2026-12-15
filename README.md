@@ -63,6 +63,10 @@ Para testar a lógica de calibração e estabilização térmica da camada de bo
 
 > Esta simulação não inclui WiFi, MQTT nem publicação de dados. É um teste isolado da lógica de calibração/estabilização do DS18B20 e do acionamento dos LEDs, desacoplado do SpO2. O fluxo completo roda no ESP32 físico.
 
+### Validação dos sensores
+
+O protocolo para comparar o protótipo com equipamento de referência, com a planilha de coleta e o script de análise de Bland-Altman, está em [`docs/experiments/bland_altman/PROTOCOLO.md`](docs/experiments/bland_altman/PROTOCOLO.md).
+
 ---
 
 ## Stack Tecnológico
@@ -80,8 +84,10 @@ Para testar a lógica de calibração e estabilização térmica da camada de bo
 A infraestrutura está conteinerizada, garantindo execução em qualquer ambiente.
 
 ### 1. Preparação (Firmware)
-* Altere o ficheiro `firmware/config.example.h` para `config.h`.
-* Insera as credenciais da rede Wi-Fi e o IP da máquina onde o servidor Docker será executado.
+* Copie `firmware/include/config.example.h` para `firmware/include/config.h`.
+* Insira as credenciais da rede Wi-Fi e o IP da máquina onde o servidor Docker será executado.
+* Ajuste `OFFSET_CALIBRACAO_TEMP` se calibrar o seu DS18B20. O valor padrão, 1.57 °C, foi medido com o sensor do protótipo na axila (`docs/DOC_DS18B20.md`).
+* Grave com `pio run -e esp32dev -t upload` dentro de `firmware/`. O firmware publica `null` no lugar de um sinal sem leitura válida (sem dedo no sensor ou temperatura ainda estabilizando).
 
 ### 2. Subir a Infraestrutura (Docker)
 Na raiz do projeto, execute:

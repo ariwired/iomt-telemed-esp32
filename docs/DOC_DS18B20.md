@@ -87,6 +87,21 @@ Calibração realizada com 10 medições simultâneas (termômetro + DS18B20, me
 O erro (MAE) obtido com o offset fixo está dentro da faixa (0,046–0,130 °C) para sensores DS18B20 calibrados individualmente, validando a abordagem contra a literatura. (1)
  
 **Decisão:** manter offset fixo em vez de modelo linear pois a melhora de precisão do modelo linear foi marginal (~0,01 °C) e os dados coletados cobrem uma faixa estreita de temperatura (~1,3 °C de amplitude), insuficiente para confiar no coeficiente angular de uma regressão fora dessa faixa.
+
+### 4.1 Erro fora da amostra (Bland-Altman)
+
+O MAE de 0,103 °C foi medido nos mesmos 10 pontos que definiram o offset, o que tende a subestimar o erro. Para estimar o erro em uma leitura nova, cada ponto foi corrigido com o offset calculado sem ele (leave-one-out) e comparado com o termômetro em uma análise de Bland-Altman (`experiments/bland_altman/`):
+
+| Métrica | Valor |
+|---|---|
+| Viés [IC 95%] | +0,00 °C [-0,10; +0,10] |
+| Limites de concordância 95% | -0,28 a +0,28 °C |
+| MAE / Arms | 0,11 / 0,14 °C |
+| Viés proporcional | inclinação -0,14, p = 0,15 (não significativo) |
+
+Fora da amostra o erro quase não muda (MAE de 0,103 para 0,11 °C), e os limites ficam dentro de ±0,3 °C. Os dados são de um único voluntário, então o resultado não diz quanto o offset varia entre pessoas. A validação com vários voluntários segue `experiments/bland_altman/PROTOCOLO.md`.
+
+O firmware de produção (`firmware/src/main.cpp`) aplica este offset e a mesma regra de estabilização, e só publica a temperatura depois que ela estabiliza.
  
 ---
 
