@@ -42,9 +42,10 @@ public class VitalSignService {
     public VitalSign processAndSaveTelemetry(VitalSignPayloadDTO dto) {
         patientService.ensurePatientExists(dto.getPacienteId());
 
-        // O firmware envia 0 para SpO2/FC quando não há dedo no sensor, e o DS18B20
-        // devolve -127 quando desconectado. Esses valores não são medições: gravamos
-        // null para não distorcer gráficos, médias e a análise de risco.
+        // O firmware atual envia null quando não tem leitura com qualidade. Versões antigas
+        // enviavam 0 para SpO2/FC sem dedo no sensor e -127 com o DS18B20 desconectado.
+        // Nada disso é medição: gravamos null para não distorcer gráficos, médias e a
+        // análise de risco.
         VitalSign entity = VitalSign.builder()
                 .pacienteId(dto.getPacienteId())
                 .spo2(withinRange(dto.getSpo2(), SPO2_MIN, SPO2_MAX))
